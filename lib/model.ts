@@ -72,6 +72,69 @@ export interface ModelConstants {
   chain_max: number;
 }
 
+// ---------------------------------------------------------------------------
+// How the constants were chosen, and what each one is for.
+//
+// The model is deliberately small: eleven numbers, every one of them visible
+// in the open, so a reader can hold the whole thing in their head and argue
+// with any single piece of it. There is no hidden layer and no fitted
+// parameter. Each constant answers one question about how a token launch
+// ought to be valued, and the notes below say what would change if the
+// answer turned out wrong.
+//
+// Size first. The coefficient and the exponent decide how locked value turns
+// into implied value. Ten is the scale: a protocol with a million dollars
+// locked is not worth ten million, it is worth ten times a million raised
+// to a power just under one. The exponent 0.85 is the whole argument in one
+// number: value grows with size, but slower than size, because the largest
+// pools are also the most diluted, the most mercenary, and the most likely
+// to leave. An exponent of one would say size is everything; an exponent
+// of one half would say size barely matters. At 0.85 a protocol ten times
+// bigger is worth about seven times as much, which matches how the market
+// has actually priced comparable launches: the giants are worth more, but
+// not in proportion.
+//
+// Growth second. The seven-day change is the only momentum input, and it is
+// treated with suspicion. It is clipped to a band from minus fifty to plus
+// one hundred percent, so a single wild week cannot make or break a row,
+// and then it is halved, so even a protocol at the top of the band only
+// gains half again on this factor. The point is that a week is noise: a
+// real trend shows up over months, and a model that chased weekly moves
+// would just rank whatever pumped last Tuesday. The floor matters as much
+// as the cap, because a protocol bleeding value should be marked down, but
+// not written off for one bad week.
+//
+// Maturity third. A protocol earns its weight over four years. A newborn
+// starts at six tenths, not zero, because a new protocol with real locked
+// value has already proven something, and it climbs the remaining four
+// tenths linearly until day 1460, after which it is simply mature. The
+// four-year horizon is a judgement call: crypto moves fast, but the
+// protocols that survive four years have lived through at least one full
+// cycle, and that is worth more than any single quarter of growth. A
+// protocol with no known listing date is treated as a year old, which is
+// the honest middle: not a newborn, not a veteran, and the model says so
+// openly rather than pretending to know.
+//
+// Chains last, and smallest. Two hundredths per chain, capped at five
+// chains, is a rounding error on purpose. Being on many chains is worth
+// something, because distribution is real, but a protocol should not be
+// able to buy its way up the board by deploying the same pool in ten
+// places. The cap is what keeps the factor honest: the fifth chain adds
+// as much as the first, and the sixth adds nothing at all.
+//
+// What would change the constants.
+//
+// If the board's head started to look wrong, these are the dials to turn,
+// in order. The exponent is the first suspect whenever the giants crowd
+// out the small names or vice versa. The growth weight is the second,
+// whenever a hot week starts moving rows more than the fundamentals do.
+// The maturity floor is the third, whenever newborns look either too
+// cheap or too expensive next to veterans. The sector table is the fourth,
+// and it should be argued sector by sector, never as a whole, because each
+// sector's number encodes a separate claim about where fees actually go.
+// The chain factor is the last dial and the least important, which is why
+// it is the smallest number in the model.
+
 export const MODEL: ModelConstants = {
   size_coefficient: 10,
   size_exponent: 0.85,
@@ -229,6 +292,43 @@ export function isRankable(p: SnapshotProtocol): boolean {
  * match wins; the order below is the table's order, fee-taking markets first, vaults and chains
  * last. No name is ever consulted.
  */
+// ---------------------------------------------------------------------------
+// The sector table, and the claim each row of it makes.
+//
+// A token is worth a share of the fees its protocol can capture, and
+// different businesses capture very different shares. This table is the
+// model's opinion on that question, written as a list of numbers rather
+// than as prose, so the dashboard can show the same numbers the scorer
+// uses and a reader can disagree with a specific row instead of with the
+// whole idea.
+//
+// Fee-taking markets sit at the top, because a lending market or an
+// exchange takes a cut of every trade or every loan and keeps it. That is
+// the closest thing in this dataset to a business with revenue, so it
+// keeps the full weight. Yield businesses and stablecoin issuers sit just
+// below, because their economics are real but thinner: a yield aggregator
+// shares its fees with the strategies underneath it, and a stablecoin
+// issuer earns on reserves rather than on its users. Prediction markets
+// and basis traders sit lower still, because their volume is spiky and
+// their margins compress whenever competition arrives. Insurance and
+// governance-flavoured businesses sit lower again, because their fees are
+// episodic or indirect. Vaults, curators and index products sit near the
+// bottom, because they charge a small fee on assets somebody else manages,
+// and chain-like businesses sit at the very bottom, because a chain's
+// value accrues to its own token first and to an application built on it
+// only second. Restaking and payment businesses sit in the middle of the
+// lower half: real usage, but the fee is shared with the base layer or
+// with the merchant.
+//
+// Two rules keep the table honest. The first match wins, and the order of
+// the checks is the order of the claims: a protocol that is both a lending
+// market and a vault is scored as a lending market, because the lending
+// is where its fees live. And the fallback is in the middle, not at an
+// extreme: a category the table has never seen gets a middling weight,
+// because an unknown business is neither a proven earner nor a proven
+// dud, and the model should say so by refusing to guess in either
+// direction.
+
 export function categoryMultiplier(category: string | null): number {
   const c = (category ?? '').toLowerCase();
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('dex') || c.includes('derivative') || c.includes('perpetual')) return 1.0;
@@ -244,6 +344,49 @@ export function categoryMultiplier(category: string | null): number {
   if (c.includes('restak') || c.includes('staking pool') || c.includes('payment')) return 0.8;
   return 0.85;
 }
+
+// ---------------------------------------------------------------------------
+// The five factors, walked through in the order they are applied.
+//
+// The function returns more than the final number: it returns every
+// intermediate value beside it, because the dashboard shows the breakdown
+// for each row and a reader should be able to follow the arithmetic from
+// the snapshot to the rank without taking anything on trust. Each factor
+// is computed in the open, in the same order, every time.
+//
+// Age is worked out first, from the snapshot date and the protocol's
+// listing date, in whole days. A protocol with no listing date gets no age
+// at all, and the model then substitutes a year, as the constants explain.
+// The seven-day change is read next, with a missing value treated as zero
+// movement, not as an error: a protocol that did not move is not a broken
+// row, it is a flat one, and the model should say flat rather than crash.
+// The change is clipped before it is used, so the factor can never run
+// away, and the clipping happens before the halving, so the band means
+// what it says.
+//
+// Maturity is a straight line between two points: six tenths at birth,
+// the full weight at four years, and a flat line after that. There is no
+// curve and no kink, because a curve would pretend to know more than the
+// model does about exactly when a protocol becomes seasoned. The sector
+// factor is a table lookup, described above, and the chain factor is a
+// count of chains capped at five, so a protocol on twelve chains is
+// treated exactly like a protocol on five.
+//
+// The size term is computed last in the code but first in importance: ten
+// times locked value to the 0.85 power. It is rounded to a whole dollar
+// before it is multiplied, because the dashboard prints it as its own
+// figure and a reader comparing the two numbers should find them
+// identical. The final product is rounded again and floored at one dollar,
+// so the board never contains a zero or a negative value, and a row at the
+// bottom of the board is a small number rather than an error.
+//
+// What the caller gets back is a small record with the answer and the
+// working: the implied value, the size term on its own, the clipped
+// growth percentage, and each of the four multipliers, plus the age in
+// days or nothing where the age is unknown. Nothing is hidden. If a row
+// looks surprising, the breakdown is the first place to look, and it
+// will name the factor responsible, whether it is a hot week, a young
+// protocol, an unforgiving sector, or simply a small pool.
 
 /** The five factors and the implied value one protocol gets under `model`. */
 export function impliedValue(
@@ -406,6 +549,47 @@ function weeklyActionFor(p: SnapshotProtocol): string {
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived from
  * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
  */
+// ---------------------------------------------------------------------------
+// How the six-step plan is designed, and what each step is for.
+//
+// A rank without an action is just a list, so every row carries a plan
+// written for a reader who has never farmed an airdrop before. The plan
+// has six steps, always in the same order, because the order is the
+// strategy: learn first, then commit a little, then commit more, then
+// wait, then protect the position, then take stock.
+//
+// The first step is always research: read the protocol's own documents,
+// find out what it actually does, and decide whether the category makes
+// sense, before any money moves. The second step is the smallest possible
+// commitment, a trial deposit sized so that losing it would be annoying
+// rather than painful, and the point of the trial is to learn the
+// mechanics, not to earn. The third step scales the position up only if
+// the trial went well, and it names a concrete size rather than a vague
+// instruction to add more. The fourth step is the waiting step, and it is
+// deliberate: the plan says how long to hold and what to watch while
+// holding, because the most common farming mistake is not entering too
+// late but leaving too early, and a plan without a holding period is just
+// an entry signal.
+//
+// The fifth step is protection: what to do if the position moves against
+// the reader, written before it happens, because decisions made in a
+// drawdown are usually the worst ones. The sixth step is the review: when
+// to take stock, what to compare against, and what would change the
+// reader's mind about the protocol entirely. Each step carries a cost and
+// a time, both in plain language, so the reader can see the whole
+// commitment before starting, and the cost of the first step is always
+// small enough that the plan is honest about being a beginning rather
+// than a promise.
+//
+// The plan is generated, not hand-written, because there are 178 rows and
+// a hand-written plan for each would be fiction dressed as diligence.
+// What is generated is the structure and the numbers: the steps adapt to
+// the protocol's age, its chains, and its size, so a young protocol on
+// one chain gets a different plan from a mature one on five. What is not
+// generated is any claim about the future: no step promises a token, a
+// date, or an amount, and the dashboard says so, because a plan that
+// promised an airdrop would be a lie the model cannot support.
+
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
