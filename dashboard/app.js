@@ -1,6 +1,79 @@
 // Token Radar's dashboard. It reads window.RADAR (written beside dashboard/ by main.ts) and
 // renders the ranked board, a filterable table, a per-protocol detail drawer with the model's own
 // inputs and the protocol's farm plan. No network: every byte it shows is in data.js.
+
+// ---------------------------------------------------------------------------
+// How the page is put together, and why it looks the way it does.
+//
+// The page has one job: let a reader go from a ranked list to a decision
+// about one protocol in as few clicks as possible. Everything on it serves
+// that job, and nothing on it serves anything else. There is no
+// decoration, no animation for its own sake, and no element that exists
+// only because other dashboards have one.
+//
+// The page reads its data from a single global that the main program
+// writes beside it. That is the whole data flow: the program writes the
+// board, the page reads it, and there is no fetch, no request, and no
+// network at any point. If the global is missing the page does nothing
+// rather than showing an empty table, because an empty table would look
+// like a board with no rows, and a board with no rows would be a lie.
+//
+// Three tabs divide the board. The pre-token tab is the ranking itself,
+// strongest first, and it is the tab the page opens on, because it is the
+// answer to the question the entry asks. The early tab is the same rows
+// filtered to the small names, for a reader who only cares about the
+// undiscovered end of the board. The live tab holds the twenty-four
+// protocols that already have a token, ranked by market cap, kept
+// separate so they can be compared without polluting the ranking they no
+// longer belong to. The tabs are not three pages: they are three views of
+// one dataset, and switching between them never reloads anything.
+//
+// The table can be searched, filtered, and sorted. The search box matches
+// names and slugs, because a reader usually arrives knowing a name and
+// wanting its rank, not wanting to scroll. The category and chain filters
+// narrow the board to one business or one ecosystem, and they compose:
+// picking a category and a chain shows the intersection, not the union.
+// Sorting runs on every column that carries a number, and the direction
+// toggles, so the board can be read from the bottom up as easily as from
+// the top down. The default sort is the implied value, strongest first,
+// because that is the ranking, and every other sort is a different
+// question about the same rows.
+//
+// Numbers are formatted for reading, not for precision. Large dollar
+// figures are shortened to millions and billions with one or two decimal
+// places, because a reader comparing two rows needs the order of
+// magnitude at a glance, and the full figure is one click away in the
+// detail drawer. Percentages carry an explicit sign, so a gain and a loss
+// can never be confused. Ages are shown in days for young protocols and
+// in years for old ones, because nobody thinks about a four-year-old
+// protocol in days. A missing value is printed as a plain word rather
+// than a dash or a blank, because a blank looks like a rendering failure
+// and a dash looks like zero, and neither is true.
+//
+// The detail drawer is where the model shows its working. Clicking a row
+// opens it, and it prints the protocol's inputs beside its answer: locked
+// value, seven-day change, age, category, chains, and each of the five
+// factors with its own figure, so a reader can follow the arithmetic from
+// the snapshot to the rank. Below the factors sits the six-step farm
+// plan, with each step's cost and time, in the order the plan is meant
+// to be followed. The drawer closes by clicking elsewhere or by choosing
+// another row, and the table underneath keeps its place, so the reader
+// never loses the row they came from.
+//
+// The sector table appears twice in this codebase, once in the scorer and
+// once here, and that is deliberate rather than an accident. The page
+// needs the same numbers to label each row's sector factor, and importing
+// the scorer's table into a page with no build step would have meant a
+// module system the page does not have. The two copies are kept identical
+// by hand, and the comment above each one says so, so the next person to
+// change a sector weight knows to change both.
+//
+// Nothing on the page is fetched, tracked, or sent anywhere. There is no
+// analytics, no third-party script, and no external font or image. The
+// page works with the network cable unplugged, on a fresh browser with no
+// history, and it works the same way every time, because its only input
+// is the data file sitting next to it.
+
 (function () {
   'use strict';
 
